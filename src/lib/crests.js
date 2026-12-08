@@ -68,6 +68,11 @@ export const crestUrlSegunda = name =>
     ? `${import.meta.env.BASE_URL}crests-segunda/${slugify(name)}.png`
     : `${import.meta.env.BASE_URL}crests-segunda/unknown.png`;
 
+// Escudos de las copas (Copa del Rey y Champions): se identifican por id de equipo de la API
+// (public/crests-teams/{id}.png, descargados con scripts/download-crests-teams.js)
+export const crestUrlTeam = teamId =>
+  teamId ? `${import.meta.env.BASE_URL}crests-teams/${teamId}.png` : null;
+
 // logoPath es el valor almacenado en Firestore: "crests-rffm/1313.jpg"
 export const crestUrlRffm = logoPath =>
   logoPath

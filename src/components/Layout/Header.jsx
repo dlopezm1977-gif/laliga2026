@@ -37,6 +37,26 @@ function InstallBanner({ onDismiss, isIos }) {
   );
 }
 
+// Logo de una copa: public/{copa|champions}-logo.png (modo claro) y public/{…}-logo-dark.png (modo oscuro: trazos
+// oscuros pasados a blanco para que se vean sobre el fondo oscuro). El CSS muestra una u otra según el tema.
+// Si el fichero no existe, se muestra el emoji.
+const CUP_LOGOS = {
+  copa:      { alt: 'Copa del Rey',     emoji: '🏆' },
+  champions: { alt: 'Champions League', emoji: '⭐' },
+};
+function CupLogo({ cup, className, emojiClassName }) {
+  const [failed, setFailed] = useState(false);
+  const { alt, emoji } = CUP_LOGOS[cup];
+  if (failed) return <span className={emojiClassName} aria-hidden="true">{emoji}</span>;
+  const base = import.meta.env.BASE_URL;
+  return (
+    <>
+      <img src={`${base}${cup}-logo.png`}      alt={alt} className={`${className} cup-logo--light`} onError={() => setFailed(true)} />
+      <img src={`${base}${cup}-logo-dark.png`} alt=""    className={`${className} cup-logo--dark`} />
+    </>
+  );
+}
+
 function LeagueDropdown({ current, onChange, onClose, showAdmin }) {
   const ref = useRef(null);
 
@@ -61,6 +81,16 @@ function LeagueDropdown({ current, onChange, onClose, showAdmin }) {
         </div>
       </button>
       <button
+        className={`league-option${current === 'champions' ? ' active' : ''}`}
+        onClick={() => { onChange('champions'); onClose(); }}
+      >
+        <CupLogo cup="champions" className="league-option-logo league-option-logo--rffm" emojiClassName="league-option-logo league-option-logo--emoji" />
+        <div>
+          <span className="league-option-name">Champions League</span>
+          <span className="league-option-sub">UEFA</span>
+        </div>
+      </button>
+      <button
         className={`league-option${current === 'segunda' ? ' active' : ''}`}
         onClick={() => { onChange('segunda'); onClose(); }}
       >
@@ -68,6 +98,16 @@ function LeagueDropdown({ current, onChange, onClose, showAdmin }) {
         <div>
           <span className="league-option-name">LaLiga Hypermotion</span>
           <span className="league-option-sub">Segunda División</span>
+        </div>
+      </button>
+      <button
+        className={`league-option${current === 'copa' ? ' active' : ''}`}
+        onClick={() => { onChange('copa'); onClose(); }}
+      >
+        <CupLogo cup="copa" className="league-option-logo league-option-logo--rffm" emojiClassName="league-option-logo league-option-logo--emoji" />
+        <div>
+          <span className="league-option-name">Copa del Rey</span>
+          <span className="league-option-sub">Eliminatorias</span>
         </div>
       </button>
       <button
@@ -116,13 +156,15 @@ export default function Header({ onLogin, league, onLeagueChange, season }) {
   const [leagueOpen, setLeagueOpen]               = useState(false);
 
   const isSegunda   = league === 'segunda';
+  const isCopa      = league === 'copa';
+  const isChampions = league === 'champions';
   const isJuvenil   = league === 'juvenil';
   const isMunicipal = league === 'municipal';
   const isAdminLeague = league === 'admin';
 
   return (
     <>
-      <header className={`app-header${isSegunda ? ' app-header--segunda' : isJuvenil ? ' app-header--juvenil' : isMunicipal ? ' app-header--municipal' : ''}`}>
+      <header className={`app-header${isSegunda ? ' app-header--segunda' : isCopa ? ' app-header--copa' : isChampions ? ' app-header--champions' : isJuvenil ? ' app-header--juvenil' : isMunicipal ? ' app-header--municipal' : ''}`}>
         <div
           className="logo logo--clickable"
           onClick={() => setLeagueOpen(v => !v)}
@@ -134,6 +176,10 @@ export default function Header({ onLogin, league, onLeagueChange, season }) {
               alt="LaLiga Hypermotion"
               className="logo-laliga logo-laliga--hm"
             />
+          ) : isCopa ? (
+            <CupLogo cup="copa" className="logo-laliga logo-laliga--rffm" emojiClassName="logo-admin-emoji" />
+          ) : isChampions ? (
+            <CupLogo cup="champions" className="logo-laliga logo-laliga--rffm" emojiClassName="logo-admin-emoji" />
           ) : isJuvenil ? (
             <img src={`${import.meta.env.BASE_URL}rffm-logo.png`} alt="RFFM" className="logo-laliga logo-laliga--rffm" />
           ) : isMunicipal ? (
@@ -147,7 +193,7 @@ export default function Header({ onLogin, league, onLeagueChange, season }) {
               className="logo-laliga"
             />
           )}
-          <span>{isSegunda ? 'Hypermotion' : isJuvenil ? 'Pref. Juvenil' : isMunicipal ? 'Liga Municipal' : isAdminLeague ? 'Administración' : 'Quiniela 26/27'}</span>
+          <span>{isSegunda ? 'Hypermotion' : isCopa ? 'Copa del Rey' : isChampions ? 'Champions' : isJuvenil ? 'Pref. Juvenil' : isMunicipal ? 'Liga Municipal' : isAdminLeague ? 'Administración' : 'Quiniela 26/27'}</span>
           {season && <span className="season-emoji" aria-hidden="true">{SEASON_EMOJI[season]}</span>}
           <span className="logo-chevron">▾</span>
           <span className="app-version">v{version}</span>

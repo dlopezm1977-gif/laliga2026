@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { crestUrlSegunda } from '../../lib/crests';
 import { abbr, canonicalize } from '../../lib/segundaTeams';
 import LoadingSpinner from '../LoadingSpinner';
+import ExtraPill from '../Cup/ExtraPill';
 import { useScrollLock } from '../../hooks/useScrollLock';
 
 const LIVE_STATUSES = new Set(['live', 'in_progress', 'halftime', '1st_half', '2nd_half', 'extra_time', 'penalties']);
@@ -34,25 +35,27 @@ function WeatherIcon({ code }) {
   return '🌦️';
 }
 
-function H2HTeam({ name, align, dim }) {
+function H2HTeam({ name, align, dim, crestFor }) {
   const canonical = canonicalize(name);
+  // Sin crestFor (Segunda): escudo por nombre. Con crestFor (Copa): por id, que el H2H no trae → sin escudo
+  const src = crestFor ? crestFor(name) : crestUrlSegunda(canonical);
   return (
     <span className={`h2h-team h2h-team--${align}${dim ? ' h2h-team--dim' : ''}`}>
-      <img className="team-crest team-crest--sm" src={crestUrlSegunda(canonical)} alt="" />
+      {src && <img className="team-crest team-crest--sm" src={src} alt="" />}
       <span>{abbr(name)}</span>
     </span>
   );
 }
 
-function H2HRow({ m }) {
+function H2HRow({ m, crestFor }) {
   const [hs, as] = m.score.split('-').map(Number);
   const draw = hs === as;
   return (
     <tr>
       <td className="h2h-date">{formatDateShort(m.date)}</td>
-      <td className="h2h-home"><H2HTeam name={m.home} align="home" dim={!draw && hs < as} /></td>
+      <td className="h2h-home"><H2HTeam name={m.home} align="home" dim={!draw && hs < as} crestFor={crestFor} /></td>
       <td className={`h2h-score${draw ? ' h2h-score--draw' : ''}`}>{m.score}</td>
-      <td className="h2h-away"><H2HTeam name={m.away} align="away" dim={!draw && as < hs} /></td>
+      <td className="h2h-away"><H2HTeam name={m.away} align="away" dim={!draw && as < hs} crestFor={crestFor} /></td>
     </tr>
   );
 }
@@ -374,7 +377,9 @@ const TABS = [
   { id: 'incidencias',  label: 'Incidencias' },
 ];
 
-export default function MatchDetailModal({ detail, stats, lineups, incidents, loading, error, onClose }) {
+// crestFor(name, teamId) → url | null. Sin él se usan los escudos de Segunda por nombre.
+// qualified ('home' | 'away' | null): equipo que pasa de ronda (solo Copa); se resalta su nombre
+export default function MatchDetailModal({ detail, stats, lineups, incidents, loading, error, onClose, crestFor, qualified }) {
   useScrollLock('match-detail-panel');
   const [activeTab, setActiveTab] = useState('resumen');
 
@@ -394,6 +399,14 @@ export default function MatchDetailModal({ detail, stats, lineups, incidents, lo
   const highlight = detail?.highlights?.[0];
   const weather   = detail?.weather;
   const hasHT     = detail?.home_score_ht != null;
+
+  // Copa: home_score/away_score son el marcador a los 90'; la prórroga (goles) y los penaltis vienen aparte
+  const et         = detail?.extra_time_score ?? null;
+  const pens       = detail?.penalty_shootout ?? null;
+  const homeTotal  = (detail?.home_score ?? 0) + (et?.home ?? 0);
+  const awayTotal  = (detail?.away_score ?? 0) + (et?.away ?? 0);
+  const crestHome  = crestFor ? crestFor(detail?.home_team, detail?.home_team_id) : crestUrlSegunda(detail?.home_team);
+  const crestAway  = crestFor ? crestFor(detail?.away_team, detail?.away_team_id) : crestUrlSegunda(detail?.away_team);
 
   function selectTab(tab) {
     if (!tabsEnabled && tab !== 'resumen') return;
@@ -419,18 +432,28 @@ export default function MatchDetailModal({ detail, stats, lineups, incidents, lo
             {/* Cabecera: equipos + resultado */}
             <div className="md-header">
               <div className="md-team">
-                <img className="md-crest" src={crestUrlSegunda(detail.home_team)} alt="" />
-                <span className="md-team-name">{detail.home_team}</span>
+                {crestHome && <img className="md-crest" src={crestHome} alt="" />}
+                <span className={`md-team-name${qualified === 'home' ? ' md-team-name--qualified' : qualified === 'away' ? ' md-team-name--out' : ''}`}>{detail.home_team}</span>
               </div>
 
               <div className="md-score-block">
                 {(isFinished || isLive) ? (
                   <>
                     <div className="md-score-main">
-                      <span>{detail.home_score}</span>
+                      <span>{homeTotal}</span>
                       <span className="md-sep">-</span>
-                      <span>{detail.away_score}</span>
+                      <span>{awayTotal}</span>
                     </div>
+                    {(pens || et) && (
+                      <div className="md-extra">
+                        <ExtraPill
+                          extraTime={et}
+                          penalties={pens}
+                          status={detail.status}
+                          score90={detail.home_score != null ? `${detail.home_score}-${detail.away_score}` : null}
+                        />
+                      </div>
+                    )}
                     {hasHT && (
                       <div className="md-score-ht">
                         ({detail.home_score_ht} - {detail.away_score_ht}) HT
@@ -446,8 +469,8 @@ export default function MatchDetailModal({ detail, stats, lineups, incidents, lo
               </div>
 
               <div className="md-team">
-                <img className="md-crest" src={crestUrlSegunda(detail.away_team)} alt="" />
-                <span className="md-team-name">{detail.away_team}</span>
+                {crestAway && <img className="md-crest" src={crestAway} alt="" />}
+                <span className={`md-team-name${qualified === 'away' ? ' md-team-name--qualified' : qualified === 'home' ? ' md-team-name--out' : ''}`}>{detail.away_team}</span>
               </div>
             </div>
 
@@ -527,7 +550,7 @@ export default function MatchDetailModal({ detail, stats, lineups, incidents, lo
                     {h2h.recent_matches?.length > 0 && (
                       <table className="md-h2h-table">
                         <tbody>
-                          {h2h.recent_matches.map((m, i) => <H2HRow key={i} m={m} />)}
+                          {h2h.recent_matches.map((m, i) => <H2HRow key={i} m={m} crestFor={crestFor} />)}
                         </tbody>
                       </table>
                     )}

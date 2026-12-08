@@ -16,6 +16,9 @@ import PredictTab   from './components/Predict/PredictTab';
 import RankingTab   from './components/Ranking/RankingTab';
 import HistoryTab   from './components/History/HistoryTab';
 import CalendarSegundaTab  from './components/Segunda/CalendarSegundaTab';
+import CalendarCupTab      from './components/Cup/CalendarCupTab';
+import StandingsCupTab     from './components/Cup/StandingsCupTab';
+import { useCupSeasons } from './hooks/useCupSeasons';
 import StandingsSegundaTab from './components/Segunda/StandingsSegundaTab';
 import CalendarRffmTab       from './components/Rffm/CalendarRffmTab';
 import StandingsRffmTab      from './components/Rffm/StandingsRffmTab';
@@ -28,18 +31,30 @@ import { isAdmin } from './lib/admin';
 const DEFAULT_TAB_ADMIN     = 'videos';
 const DEFAULT_TAB_PRIMERA   = 'calendar';
 const DEFAULT_TAB_SEGUNDA   = 'resultados';
+const DEFAULT_TAB_COPA      = 'resultados';
+const DEFAULT_TAB_CHAMPIONS = 'resultados';
 const DEFAULT_TAB_JUVENIL   = 'resultados';
 const DEFAULT_TAB_MUNICIPAL = 'resultados';
+
+// Pestaña por defecto de cada liga (si la URL trae ?league= sin ?tab=)
+const defaultTabFor = league =>
+  league === 'segunda'   ? DEFAULT_TAB_SEGUNDA   :
+  league === 'copa'      ? DEFAULT_TAB_COPA      :
+  league === 'champions' ? DEFAULT_TAB_CHAMPIONS :
+  league === 'juvenil'   ? DEFAULT_TAB_JUVENIL   :
+  league === 'municipal' ? DEFAULT_TAB_MUNICIPAL :
+  league === 'admin'     ? DEFAULT_TAB_ADMIN     :
+  DEFAULT_TAB_PRIMERA;
 
 function AppShell({ season }) {
   const { user, isLoading, isGuest } = useAuth();
   const [league, setLeague] = useState(() => {
     const p = new URLSearchParams(location.search);
-    return ['primera', 'segunda', 'juvenil', 'municipal', 'admin'].includes(p.get('league')) ? p.get('league') : 'primera';
+    return ['primera', 'segunda', 'copa', 'champions', 'juvenil', 'municipal', 'admin'].includes(p.get('league')) ? p.get('league') : 'primera';
   });
   const [tab, setTab] = useState(() => {
     const p = new URLSearchParams(location.search);
-    return p.get('tab') || DEFAULT_TAB_PRIMERA;
+    return p.get('tab') || defaultTabFor(p.get('league'));
   });
   const [showAuth, setShowAuth] = useState(false);
 
@@ -71,6 +86,11 @@ function AppShell({ season }) {
       setMunicipalSeason(s => s ?? cur);
     }).catch(() => {});
   }, [league]);
+
+  // Copas: temporadas disponibles y la seleccionada (selector solo si hay más de una)
+  const copaS      = useCupSeasons('copa',      league === 'copa');
+  const championsS = useCupSeasons('champions', league === 'champions');
+  const cupS       = league === 'champions' ? championsS : copaS;
 
   const [rffmSeason, setRffmSeason]               = useState(null);
   const [rffmSeasons, setRffmSeasons]             = useState([]);
@@ -108,6 +128,8 @@ function AppShell({ season }) {
     setLeague(newLeague);
     setTab(
       newLeague === 'segunda'   ? DEFAULT_TAB_SEGUNDA   :
+      newLeague === 'copa'      ? DEFAULT_TAB_COPA      :
+      newLeague === 'champions' ? DEFAULT_TAB_CHAMPIONS :
       newLeague === 'juvenil'   ? DEFAULT_TAB_JUVENIL   :
       newLeague === 'municipal' ? DEFAULT_TAB_MUNICIPAL :
       newLeague === 'admin'     ? DEFAULT_TAB_ADMIN     :
@@ -125,7 +147,7 @@ function AppShell({ season }) {
   }
 
   return (
-    <div className={`app-shell${league === 'segunda' ? ' app-shell--segunda' : league === 'juvenil' ? ' app-shell--juvenil' : league === 'municipal' ? ' app-shell--municipal' : ''}`}>
+    <div className={`app-shell${league === 'segunda' ? ' app-shell--segunda' : league === 'copa' ? ' app-shell--copa' : league === 'champions' ? ' app-shell--champions' : league === 'juvenil' ? ' app-shell--juvenil' : league === 'municipal' ? ' app-shell--municipal' : ''}`}>
       <Header
         onLogin={() => setShowAuth(true)}
         league={league}
@@ -143,6 +165,20 @@ function AppShell({ season }) {
             >
               {s.slice(0, 2)}/{s.slice(2)}
               {s === municipalCurrentSeason && <span className="season-btn__now" />}
+            </button>
+          ))}
+        </div>
+      )}
+      {(league === 'copa' || league === 'champions') && cupS.seasons.length > 1 && (
+        <div className={`season-selector season-selector--${league}`}>
+          {[...cupS.seasons].reverse().map(s => (
+            <button
+              key={s}
+              className={`season-btn${cupS.season === s ? ' active' : ''}`}
+              onClick={() => cupS.setSeason(s)}
+            >
+              {s.slice(0, 2)}/{s.slice(2)}
+              {s === cupS.current && <span className="season-btn__now" />}
             </button>
           ))}
         </div>
@@ -174,6 +210,9 @@ function AppShell({ season }) {
         {league === 'primera' && tab === 'history'        && <HistoryTab />}
         {league === 'segunda' && tab === 'resultados'     && <CalendarSegundaTab />}
         {league === 'segunda' && tab === 'clasificacion'  && <StandingsSegundaTab />}
+        {league === 'copa'      && tab === 'resultados'     && <CalendarCupTab cup="copa" season={copaS.season} />}
+        {league === 'champions' && tab === 'resultados'     && <CalendarCupTab cup="champions" season={championsS.season} />}
+        {league === 'champions' && tab === 'clasificacion'  && <StandingsCupTab cup="champions" season={championsS.season} />}
         {league === 'juvenil'   && tab === 'resultados'     && <CalendarRffmTab season={rffmSeason} />}
         {league === 'juvenil'   && tab === 'clasificacion'  && <StandingsRffmTab season={rffmSeason} />}
         {league === 'municipal' && tab === 'resultados'     && <CalendarMunicipalTab season={municipalSeason} />}

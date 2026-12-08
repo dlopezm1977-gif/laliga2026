@@ -1,11 +1,13 @@
 import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
-/* ── Vídeos (highlights de LaLiga y Segunda) ───────────────── */
+/* ── Vídeos (highlights de LaLiga, Segunda, Copa y Champions) ─ */
 
 export const LEAGUES = {
   laliga:  { label: 'LaLiga',  matches: 'matches_cache',         detail: 'match_detail_cache_laliga'  },
   segunda: { label: 'Segunda', matches: 'matches_cache_segunda', detail: 'match_detail_cache_segunda' },
+  copa:    { label: 'Copa',    matches: 'matches_cache_copa',    detail: 'match_detail_cache_copa'    },
+  champions: { label: 'Champions', matches: 'matches_cache_champions', detail: 'match_detail_cache_champions' },
 };
 
 // Todos los partidos de la liga (un documento por jornada), del más reciente al más antiguo
@@ -13,8 +15,12 @@ export async function loadMatches(leagueId) {
   const snap = await getDocs(collection(db, LEAGUES[leagueId].matches));
   const out = [];
   snap.forEach(d => {
-    if (!/^\d+$/.test(d.id)) return;
-    for (const m of d.data().matches ?? []) out.push({ ...m, round: Number(d.id) });
+    const data = d.data();
+    if (d.id === 'meta' || !Array.isArray(data.matches)) return;
+    // Liga: documento por jornada ("12" → "J12"). Copa: documento por temporada y ronda ("2627_round-2" → "Segunda ronda")
+    const isRound = /^\d+$/.test(d.id);
+    const roundLabel = isRound ? `J${d.id}` : (data.stageLabel ?? d.id);
+    for (const m of data.matches) out.push({ ...m, round: isRound ? Number(d.id) : null, roundLabel });
   });
   return out.sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate));
 }

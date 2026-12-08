@@ -76,6 +76,37 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Copa del Rey: marcadores por ronda y detalle de partido (los escribe el sync)
+    match /matches_cache_copa/{stage} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Detalle de partido de la Copa: el administrador puede corregir los vídeos desde el panel
+    match /match_detail_cache_copa/{matchId} {
+      allow read: if true;
+      allow write: if request.auth != null
+                   && request.auth.token.email == 'dlopezm1977@gmail.com';
+    }
+
+    // Champions League: marcadores por ronda/jornada, clasificación de la fase de liga y detalle de partido
+    match /matches_cache_champions/{round} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /standings_cache_champions/{season} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Detalle de partido de la Champions: el administrador puede corregir los vídeos desde el panel
+    match /match_detail_cache_champions/{matchId} {
+      allow read: if true;
+      allow write: if request.auth != null
+                   && request.auth.token.email == 'dlopezm1977@gmail.com';
+    }
+
     match /matches_cache_rffm/{round} {
       allow read: if true;
       allow write: if false;

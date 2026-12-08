@@ -2724,6 +2724,11 @@ input  { font-family: inherit; }
   color: #fff;
   border-color: var(--accent);
 }
+.season-selector--copa .season-btn.active {
+  background: var(--copa-accent);
+  color: #fff;
+  border-color: var(--copa-accent);
+}
 .season-selector--municipal .season-btn.active {
   background: var(--municipal-accent);
   color: #fff;
@@ -2867,3 +2872,81 @@ input  { font-family: inherit; }
 .adm-hl { padding-bottom: .5rem; margin-bottom: .2rem; border-bottom: 1px dashed var(--border); }
 .adm-thumb { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; flex: none; }
 .md-video-link { display: block; color: var(--accent); text-decoration: none; font-size: .82rem; font-weight: 600; padding: .35rem 0; }
+
+/* ── Copa del Rey ───────────────────────────────────────────────────────── */
+:root { --copa-accent: #e0334c; }
+.app-shell--copa { --accent: var(--copa-accent); }
+.app-header--copa {
+  border-bottom-color: color-mix(in srgb, var(--copa-accent) 35%, var(--border));
+}
+.app-header--copa .logo span { color: var(--copa-accent); }
+.tab-bar--copa .tab-btn.active {
+  color: var(--copa-accent);
+  border-bottom-color: var(--copa-accent);
+}
+/* Copa: equipo que pasa de ronda (negrita + color) y el eliminado atenuado */
+.team-name--qualified, .md-team-name--qualified { font-weight: 800; color: var(--copa-accent); }
+.team-name--out, .md-team-name--out { opacity: .55; }
+
+/* Logo de una copa: versión clara (trazo oscuro) en modo claro y versión oscura (trazo blanco) en modo oscuro */
+img.cup-logo--light { display: none; }
+:root[data-theme="light"] img.cup-logo--light { display: block; }
+:root[data-theme="light"] img.cup-logo--dark  { display: none; }
+
+/* Copa: etiquetas de prórroga / penaltis bajo el marcador.
+   En la lista van en posición absoluta para no ensanchar la columna del marcador (los escudos siguen alineados
+   con el resto de filas); la fila reserva el hueco con un padding inferior. */
+.match-score-wrap { position: relative; display: flex; justify-content: center; }
+.sched-score-col { position: relative; }
+.match-score-wrap .copa-pill,
+.sched-score-col .copa-pill { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); }
+.match-card--pill { padding-bottom: calc(.45rem + 12px); }
+.match-card--pill .match-middle { overflow: visible; }
+.sched-row--pill { padding-bottom: calc(.45rem + 12px); }
+.md-extra { display: flex; justify-content: center; margin-top: .3rem; }
+.copa-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: .58rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: .2rem .5rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+.copa-pill--et  { color: #d97706; background: rgba(245,158,11,.14); border-color: rgba(245,158,11,.4); }
+.copa-pill--pen { color: #7c3aed; background: rgba(139,92,246,.13); border-color: rgba(139,92,246,.4); }
+:root:not([data-theme="light"]) .copa-pill--et  { color: #fbbf24; }
+:root:not([data-theme="light"]) .copa-pill--pen { color: #a78bfa; }
+.copa-pill b { font-weight: 600; opacity: .7; }
+.copa-pill b.copa-pill__win { font-weight: 800; opacity: 1; font-size: .66rem; }
+
+/* ── Champions League ───────────────────────────────────────────────────── */
+:root { --ucl-accent: #4f8cff; }
+.app-shell--champions { --accent: var(--ucl-accent); }
+.app-header--champions {
+  border-bottom-color: color-mix(in srgb, var(--ucl-accent) 40%, var(--border));
+}
+.app-header--champions .logo span { color: var(--ucl-accent); }
+.tab-bar--champions .tab-btn.active {
+  color: var(--ucl-accent);
+  border-bottom-color: var(--ucl-accent);
+}
+.season-selector--champions .season-btn.active {
+  background: var(--ucl-accent);
+  color: #fff;
+  border-color: var(--ucl-accent);
+}
+/* El rojo del clasificado de la Copa pasa a azul en la Champions */
+.app-shell--champions .team-name--qualified,
+.app-shell--champions .md-team-name--qualified { color: var(--ucl-accent); }
+/* Clasificación de la fase de liga */
+.standings-table tr.zone-ucl-direct  td:first-child { border-left: 3px solid var(--ucl-accent); }
+.standings-table tr.zone-ucl-playoff td:first-child { border-left: 3px solid #f59e0b; }
+.legend-dot.zone-ucl-direct  { background: var(--ucl-accent); }
+.legend-dot.zone-ucl-playoff { background: #f59e0b; }
+.legend-dot--out { background: var(--border); }

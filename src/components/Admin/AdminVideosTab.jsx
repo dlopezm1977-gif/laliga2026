@@ -56,7 +56,7 @@ function HighlightEditor({ league, match, onClose }) {
     <div className="adm-editor">
       <div className="mdf-title">
         {match.homeTeam} {match.homeScore ?? ''}–{match.awayScore ?? ''} {match.awayTeam}
-        <span className="adm-sub"> · J{match.round} · id {match.matchId}</span>
+        <span className="adm-sub"> · {match.roundLabel} · id {match.matchId}</span>
       </div>
       <p className="mdf-hint">En la app se muestra el primero de la lista. Pega la URL de YouTube y la miniatura se calcula sola.</p>
 
@@ -137,7 +137,7 @@ export default function AdminVideosTab() {
               <div key={m.matchId}>
                 <button type="button" className={`adm-match${selected?.matchId === m.matchId ? ' active' : ''}`}
                   onClick={() => setSelected(selected?.matchId === m.matchId ? null : m)}>
-                  <span className="adm-sub">{fmtDate(m.utcDate)} · J{m.round}</span>
+                  <span className="adm-sub">{fmtDate(m.utcDate)} · {m.roundLabel}</span>
                   <span>{m.homeTeam} {m.homeScore}–{m.awayScore} {m.awayTeam}</span>
                 </button>
                 {selected?.matchId === m.matchId && (

@@ -6,6 +6,7 @@ const fs    = require('fs');
 const path  = require('path');
 const admin = require('firebase-admin');
 const { handleSendError } = require('./fcm-utils');
+const { resolveSeason, roundDocId } = require('./cup-season');
 
 if (!process.env.BZZOIRO_TOKEN) {
   try {
@@ -30,13 +31,80 @@ admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 const db = admin.firestore();
 
 const BASE_URL    = 'https://sports.bzzoiro.com/api/v2';
-const LEAGUE_ID   = 3;
 const SEASON_FROM = '2026-07-01';
 const HEADERS     = { Authorization: `Token ${BZZOIRO_TOKEN}` };
 const SCORERS_TTL_MS = 60 * 60 * 1000;
 const LIVE_STATUSES  = new Set(['live', 'in_progress', 'halftime', '1st_half', '2nd_half', 'extra_time', 'penalties']);
 const NOTIF_URL_PRIMERA  = '/laliga2026/?league=primera&tab=resultados';
+const NOTIF_URL_COPA     = '/laliga2026/?league=copa&tab=resultados';
+const NOTIF_URL_CHAMPIONS = '/laliga2026/?league=champions&tab=resultados';
 const NOTIF_URL_QUINIELA = '/laliga2026/?tab=predict';
+
+// Competiciones que sincroniza este script. Sin --comp se ejecutan todas, en este orden
+// (una falla no impide que se ejecuten las demás).
+//   groupKey  → cómo se agrupan los partidos en documentos de Firestore (jornada / ronda)
+//   favorite  → true si el favorito del usuario (Primera y/o Segunda) juega ese partido
+//   cup       → competición de copa: prórroga/penaltis, rondas por temporada, ida y vuelta
+//   standings → colección donde se guarda la clasificación (si la competición la tiene)
+
+// Favorito en las copas: el de Primera (nombre corto) o el de Segunda (nombre de la API)
+const cupFavorite = (u, m) =>
+  (u.favoriteTeam        && (u.favoriteTeam === m.homeTeam     || u.favoriteTeam === m.awayTeam)) ||
+  (u.favoriteTeamSegunda && (u.favoriteTeamSegunda === m.homeTeamFull || u.favoriteTeamSegunda === m.awayTeamFull));
+
+const COMPS = {
+  laliga: {
+    key: 'laliga', label: 'LaLiga', leagueId: 3, pageSize: 50,
+    matchesColl: 'matches_cache', detailColl: 'match_detail_cache_laliga',
+    notifKey: 'primera', notifUrl: NOTIF_URL_PRIMERA,
+    groupKey: e => e.round_number,
+    scorers: true, extras: true, lightDetail: false,
+    favorite: (u, m) => u.favoriteTeam === m.homeTeam || u.favoriteTeam === m.awayTeam,
+  },
+  copa: {
+    key: 'copa', label: 'Copa del Rey', leagueId: 41, pageSize: 200,
+    matchesColl: 'matches_cache_copa', detailColl: 'match_detail_cache_copa',
+    notifKey: 'copa', notifUrl: NOTIF_URL_COPA,
+    groupKey: e => e.stage,
+    scorers: false, extras: false, lightDetail: true,
+    cup: true,
+    dedupe: true,     // la API repite a veces el mismo partido con otro id (se queda el de id menor)
+    seasonal: true,   // documentos por temporada (ver cup-season.js); la temporada se detecta en la API
+    favorite: cupFavorite,
+  },
+  champions: {
+    key: 'champions', label: 'Champions League', leagueId: 7, pageSize: 200,
+    matchesColl: 'matches_cache_champions', detailColl: 'match_detail_cache_champions',
+    standings: 'standings_cache_champions',
+    notifKey: 'champions', notifUrl: NOTIF_URL_CHAMPIONS,
+    // La fase de liga se divide por jornada (1–8); el resto de fases, por ronda
+    groupKey: e => (e.stage === 'league-phase' ? (e.round_number ? `league-phase-${e.round_number}` : null) : e.stage),
+    scorers: false, extras: false, lightDetail: true,
+    cup: true, dedupe: true, seasonal: true,
+    favorite: cupFavorite,
+  },
+};
+
+const STAGE_LABELS = {
+  'preliminary':          'Ronda preliminar',
+  'preliminary-round':    'Ronda preliminar',
+  'round-1':              'Primera ronda',
+  'round-2':              'Segunda ronda',
+  'round-3':              'Tercera ronda',
+  'round-of-32':          'Dieciseisavos de final',
+  'round-of-16':          'Octavos de final',
+  'quarterfinals':        'Cuartos de final',
+  'semifinals':           'Semifinales',
+  'final':                'Final',
+  // Champions League
+  'qualification-round-1': 'Previa · 1ª ronda',
+  'qualification-round-2': 'Previa · 2ª ronda',
+  'qualification-round-3': 'Previa · 3ª ronda',
+  'playoff-round':         'Previa · Playoff',
+  'knockout-round-playoff':  'Playoffs de eliminatoria',
+  'knockout-round-playoffs': 'Playoffs de eliminatoria',
+  'knockout-phase-playoffs': 'Playoffs de eliminatoria',
+};
 
 const SHORT_NAMES = {
   'Real Madrid':              'Real Madrid',
@@ -101,22 +169,23 @@ async function fetchJson(url) {
   return res.json();
 }
 
-async function fetchAllEvents() {
-  console.log('Fetching all LaLiga events (paginated)…');
+async function fetchAllEvents(comp, season) {
+  console.log(`Fetching all ${comp.label} events (paginated)…`);
   const events = [];
-  let url = `${BASE_URL}/events/?league_id=${LEAGUE_ID}&date_from=${SEASON_FROM}&limit=50`;
+  const from = season?.from ?? SEASON_FROM;
+  let url = `${BASE_URL}/events/?league_id=${comp.leagueId}&date_from=${from}&limit=${comp.pageSize}`;
   while (url) {
     const data = await fetchJson(url);
     events.push(...data.results);
     url = data.next || null;
     if (url) console.log(`  Fetched ${events.length}/${data.count}…`);
   }
-  console.log(`Got ${events.length} events from API`);
+  console.log(`Got ${events.length} events from API (${comp.label})`);
   return events;
 }
 
-function normalizeEvent(e) {
-  return {
+function normalizeEvent(e, comp) {
+  const base = {
     matchId:       e.id,
     homeTeam:      short(e.home_team),
     awayTeam:      short(e.away_team),
@@ -129,21 +198,61 @@ function normalizeEvent(e) {
     currentMinute: e.current_minute ?? null,
     period:        e.period ?? '',
   };
+  if (!comp.cup) return base;
+
+  // Copas: la API da el marcador a los 90' (home_score/away_score) y, aparte, solo los goles de la
+  // prórroga (extra_time_score) y la tanda de penaltis (penalty_shootout).
+  // homeScore/awayScore pasan a ser el marcador total (90' + prórroga, sin penaltis).
+  const et  = e.extra_time_score ?? null;
+  const pen = e.penalty_shootout ?? null;
+  const has = e.home_score != null && e.away_score != null;
+  return {
+    ...base,
+    homeScore:     has ? e.home_score + (et?.home ?? 0) : null,
+    awayScore:     has ? e.away_score + (et?.away ?? 0) : null,
+    homeScore90:   e.home_score ?? null,
+    awayScore90:   e.away_score ?? null,
+    extraTime:     et  ? { home: et.home,  away: et.away  } : null,
+    penalties:     pen ? { home: pen.home, away: pen.away } : null,
+    homeTeamFull:  e.home_team,   // nombre de la API (coincide con el favorito de Segunda)
+    awayTeamFull:  e.away_team,
+    homeTeamId:    e.home_team_id ?? null,
+    awayTeamId:    e.away_team_id ?? null,
+    stage:         e.stage ?? null,
+    previousLegId: e.previous_leg_event_id ?? null,   // vuelta de una eliminatoria a doble partido → id de la ida
+    stageLabel:    e.stage === 'league-phase' && e.round_number
+                     ? `Fase de liga · Jornada ${e.round_number}`
+                     : (STAGE_LABELS[e.stage] ?? e.stage_name ?? e.round_name ?? e.stage ?? ''),
+  };
 }
 
-const EXCLUDED_STATUSES = new Set(['postponed', 'cancelled', 'abandoned']);
+// 'unresolved': partido sin resultado ni fecha fiable en la API (se descarta como los aplazados)
+const EXCLUDED_STATUSES = new Set(['postponed', 'cancelled', 'canceled', 'abandoned', 'unresolved']);
 
-async function syncEvents(events) {
+async function syncEvents(events, comp, season) {
   const byRound = {};
-  for (const e of events) {
-    const rd = e.round_number;
+  const seenKeys = new Map();   // partido (ronda + equipos + fecha) → id con el que se guardó
+  for (const e of events.slice().sort((a, b) => a.id - b.id)) {
+    const rd = comp.groupKey(e);
     if (!rd) continue;
     if (EXCLUDED_STATUSES.has(e.status)) continue;
+    if (comp.dedupe) {
+      const key = `${rd}|${e.home_team_id}|${e.away_team_id}|${e.event_date}`;
+      if (seenKeys.has(key)) {
+        console.warn(`  ⚠ Duplicado en la API descartado: ${e.home_team} - ${e.away_team} (id ${e.id}, ya existe ${seenKeys.get(key)})`);
+        continue;
+      }
+      seenKeys.set(key, e.id);
+    }
     if (!byRound[rd]) byRound[rd] = [];
-    byRound[rd].push(normalizeEvent(e));
+    byRound[rd].push(normalizeEvent(e, comp));
   }
 
-  const existingSnap = await db.collection('matches_cache').get();
+  // Competiciones por temporada: los documentos se llaman {temporada}_{ronda} y solo se leen los de la temporada actual
+  const docIdOf = rd => (season ? roundDocId(season, rd) : String(rd));
+  const existingSnap = season
+    ? await db.collection(comp.matchesColl).where('season', '==', season.key).get()
+    : await db.collection(comp.matchesColl).get();
   const existing = {};
   existingSnap.forEach(d => { existing[d.id] = d.data(); });
 
@@ -154,7 +263,7 @@ async function syncEvents(events) {
   const goalMatches = [];
 
   for (const [rd, rdMatches] of Object.entries(byRound)) {
-    const prev = existing[rd];
+    const prev = existing[docIdOf(rd)];
     const prevById = prev?.matches
       ? Object.fromEntries(prev.matches.map(m => [m.matchId, m]))
       : {};
@@ -191,9 +300,10 @@ async function syncEvents(events) {
 
     const changed = !prev || JSON.stringify(prev.matches) !== JSON.stringify(merged);
     if (changed) {
-      batch.set(db.collection('matches_cache').doc(String(rd)), {
+      batch.set(db.collection(comp.matchesColl).doc(docIdOf(rd)), {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         matches: merged,
+        ...(season ? { season: season.key, stage: rd, stageLabel: merged[0]?.stageLabel ?? '' } : {}),
       });
       updated++;
     }
@@ -201,15 +311,15 @@ async function syncEvents(events) {
 
   if (updated > 0) {
     await batch.commit();
-    console.log(`Updated ${updated} jornadas in Firestore (matches_cache)`);
+    console.log(`Updated ${updated} jornadas/rondas in Firestore (${comp.matchesColl})`);
   } else {
-    console.log('No changes in events — Firestore not updated');
+    console.log(`No changes in events (${comp.label}) — Firestore not updated`);
   }
 
   return { changedMatches, finishedMatches, goalMatches };
 }
 
-async function syncScorers() {
+async function syncScorers(comp) {
   const cached = await db.collection('scorers_cache').doc('laliga').get();
   if (cached.exists) {
     const updatedAt = cached.data().updatedAt?.toDate?.();
@@ -220,13 +330,13 @@ async function syncScorers() {
   }
 
   console.log('Fetching scorers…');
-  const scorersData = await fetchJson(`${BASE_URL}/leagues/${LEAGUE_ID}/top/scorers/?limit=30`);
+  const scorersData = await fetchJson(`${BASE_URL}/leagues/${comp.leagueId}/top/scorers/?limit=30`);
   const scorers = scorersData.leaders ?? [];
 
   const teamIds = [...new Set(scorers.map(s => s.team_id).filter(Boolean))];
   console.log(`Fetching assists for ${teamIds.length} teams in parallel…`);
   const assistResponses = await Promise.all(
-    teamIds.map(tid => fetchJson(`${BASE_URL}/leagues/${LEAGUE_ID}/top/assists/?team_id=${tid}`))
+    teamIds.map(tid => fetchJson(`${BASE_URL}/leagues/${comp.leagueId}/top/assists/?team_id=${tid}`))
   );
 
   const assistsByPlayer = {};
@@ -256,7 +366,53 @@ async function syncScorers() {
   console.log(`Scorers updated: ${leaders.length} jugadores`);
 }
 
-async function syncMatchDetails(events, { backfill = false } = {}) {
+// Clasificación (fase de liga de la Champions): un documento por temporada → {standings}/{2627}.
+// Se pide a la API si no existe, si ha cambiado un resultado en esta ejecución (final o gol) o, con partidos
+// de hoy/ayer, si tiene más de 30 min; fuera de días de partido, cada 12 h. Solo se escribe si ha cambiado.
+async function syncStandings(events, comp, season, { force = false } = {}) {
+  const ref  = db.collection(comp.standings).doc(season.key);
+  const snap = await ref.get();
+  const fmt  = d => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(d);
+  const days = new Set([fmt(new Date()), fmt(new Date(Date.now() - 24 * 60 * 60 * 1000))]);
+  const activeNow = events.some(e => LIVE_STATUSES.has(e.status) || (e.event_date && days.has(fmt(new Date(e.event_date)))));
+
+  const updatedAt = snap.exists ? snap.data().updatedAt?.toDate?.() : null;
+  const age = updatedAt ? Date.now() - updatedAt.getTime() : Infinity;
+  const ttl = activeNow ? 30 * 60 * 1000 : 12 * 60 * 60 * 1000;
+  if (snap.exists && !force && age < ttl) {
+    console.log(`Clasificación reciente (${Math.round(age / 60000)} min), saltando (${comp.label})`);
+    return;
+  }
+
+  const data = await fetchJson(`${BASE_URL}/leagues/${comp.leagueId}/standings/`);
+  const standings = (data.standings ?? []).map(r => ({
+    position: r.position,
+    teamId:   r.team_id,
+    team:     short(r.team_name),      // nombre corto (coincide con el favorito de Primera)
+    teamFull: r.team_name,             // nombre de la API (coincide con el favorito de Segunda)
+    played: r.played, won: r.won, drawn: r.drawn, lost: r.lost,
+    gf: r.gf, ga: r.ga, gd: r.gd, pts: r.pts,
+    form: r.form ?? '',
+    live: !!r.live,
+    zone: r.zone?.key ?? null,
+  }));
+  const zones = (data.zones ?? []).map(z => ({ key: z.key, from: z.from, to: z.to }));
+
+  if (snap.exists && JSON.stringify(snap.data().standings) === JSON.stringify(standings)) {
+    console.log(`Clasificación sin cambios (${comp.label})`);
+    await ref.set({ updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });   // renueva el TTL
+    return;
+  }
+  await ref.set({
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    season: season.key,
+    zones,
+    standings,
+  });
+  console.log(`Clasificación actualizada: ${standings.length} equipos (${comp.standings}/${season.key})`);
+}
+
+async function syncMatchDetails(events, comp, { backfill = false } = {}) {
   const now = new Date();
   const fmt = d => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(d);
   const todayStr     = fmt(now);
@@ -271,14 +427,14 @@ async function syncMatchDetails(events, { backfill = false } = {}) {
   });
 
   if (!qualifying.length) {
-    console.log('No hay partidos de hoy/ayer para sincronizar detalles (LaLiga)');
+    console.log(`No hay partidos de hoy/ayer para sincronizar detalles (${comp.label})`);
     return;
   }
 
-  console.log(`Syncing details for ${qualifying.length} LaLiga matches…`);
+  console.log(`Syncing details for ${qualifying.length} ${comp.label} matches…`);
 
   const cachedSnaps = await Promise.all(
-    qualifying.map(e => db.collection('match_detail_cache_laliga').doc(String(e.id)).get())
+    qualifying.map(e => db.collection(comp.detailColl).doc(String(e.id)).get())
   );
   const cachedByMatchId = Object.fromEntries(
     qualifying.map((e, i) => [e.id, cachedSnaps[i].exists ? cachedSnaps[i].data() : null])
@@ -289,9 +445,11 @@ async function syncMatchDetails(events, { backfill = false } = {}) {
       const cached        = cachedByMatchId[e.id];
       const matchFinished = e.status === 'finished';
       const matchStarted  = LIVE_STATUSES.has(e.status) || matchFinished;
-      const hasHighlights = Array.isArray(cached?.detail?.highlights) && cached.detail.highlights.length > 0;
-      const hasLineups    = matchFinished && cached?.lineups != null;
       const cachedAge     = cached?.syncedAt?.toDate ? Date.now() - cached.syncedAt.toDate().getTime() : Infinity;
+      // lightDetail (Copa): muchos partidos el mismo día, así que un finalizado con caché reciente no se vuelve a pedir
+      const hasHighlights = (Array.isArray(cached?.detail?.highlights) && cached.detail.highlights.length > 0)
+        || (comp.lightDetail && matchFinished && cached?.detail != null && cachedAge < SCORERS_TTL_MS);
+      const hasLineups    = matchFinished && cached?.lineups != null;
       const finishedFresh = matchFinished && cachedAge < SCORERS_TTL_MS;
 
       const skipped = [
@@ -319,7 +477,7 @@ async function syncMatchDetails(events, { backfill = false } = {}) {
           : Promise.resolve(cached?.incidents ?? null),
       ]);
 
-      await db.collection('match_detail_cache_laliga').doc(String(e.id)).set({
+      await db.collection(comp.detailColl).doc(String(e.id)).set({
         detail, stats, lineups, incidents,
         syncedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
@@ -328,7 +486,7 @@ async function syncMatchDetails(events, { backfill = false } = {}) {
     }
   }
 
-  console.log(`Match details synced: ${qualifying.length} partidos (LaLiga)`);
+  console.log(`Match details synced: ${qualifying.length} partidos (${comp.label})`);
 }
 
 function formatMatchDate(utcDate) {
@@ -340,10 +498,13 @@ function formatMatchDate(utcDate) {
   });
 }
 
-async function collectTokensByPref(prefPath, favTeamField) {
+// Devuelve los tokens por preferencia ('all' → todos, 'favorite' → solo si juega su favorito).
+// Cada entrada de favoritos lleva los dos favoritos del usuario (Primera y Segunda);
+// comp.favorite decide cuál cuenta en cada competición.
+async function collectTokensByPref(prefPath) {
   const usersSnap = await db.collection('users').get();
   const allTokens = [];   // pref === 'all'
-  const favEntries = [];  // pref === 'favorite' → { token, label, favoriteTeam }
+  const favEntries = [];  // pref === 'favorite' → { token, label, favoriteTeam, favoriteTeamSegunda }
 
   await Promise.all(usersSnap.docs.map(async doc => {
     const data = doc.data();
@@ -360,123 +521,80 @@ async function collectTokensByPref(prefPath, favTeamField) {
     if (pref === 'all') {
       allTokens.push(...enabled);
     } else if (pref === 'favorite') {
-      const fav = data[favTeamField] ?? null;
-      favEntries.push(...enabled.map(e => ({ ...e, favoriteTeam: fav })));
+      favEntries.push(...enabled.map(e => ({
+        ...e,
+        favoriteTeam:        data.favoriteTeam ?? null,
+        favoriteTeamSegunda: data.favoriteTeamSegunda ?? null,
+      })));
     }
   }));
 
   return { allTokens, favEntries };
 }
 
-async function sendScheduleChangeNotifications(changedMatches) {
-  if (changedMatches.length === 0) return;
+// Envío común: avisa a quien tenga la preferencia `${group}.${comp.notifKey}` activada.
+async function sendMatchNotifications({ comp, group, matches, heading, title, urgency, body }) {
+  if (matches.length === 0) return;
 
-  console.log(`\nCambios de horario: ${changedMatches.length} partido(s)`);
-  changedMatches.forEach(m =>
-    console.log(`  · ${m.homeTeam} vs ${m.awayTeam} → ${m.utcDate}`)
-  );
+  console.log(`\n${heading} (${comp.label}): ${matches.length} partido(s)`);
+  matches.forEach(m => console.log(`  · ${body(m)}`));
 
-  const { allTokens, favEntries } = await collectTokensByPref('scheduleChange.primera', 'favoriteTeam');
+  const { allTokens, favEntries } = await collectTokensByPref(`${group}.${comp.notifKey}`);
   let totalOk = 0, totalErr = 0;
 
-  for (const m of changedMatches) {
-    const matchingFav = favEntries.filter(e => e.favoriteTeam === m.homeTeam || e.favoriteTeam === m.awayTeam);
+  for (const m of matches) {
+    const matchingFav = favEntries.filter(e => comp.favorite(e, m));
     const recipients = [...allTokens, ...matchingFav];
     if (recipients.length === 0) continue;
 
+    const text = body(m);
+    const results = await Promise.all(recipients.map(async r => {
+      try {
+        await admin.messaging().send({
+          token: r.token,
+          webpush: {
+            headers: { Urgency: urgency },
+            data: { title: `${title} — ${comp.label}`, body: text, url: comp.notifUrl },
+          },
+        });
+        return true;
+      } catch (e) { await handleSendError(r, e); return false; }
+    }));
+    totalOk  += results.filter(Boolean).length;
+    totalErr += results.filter(r => !r).length;
+  }
+
+  console.log(`  Notificaciones enviadas: ${totalOk} OK, ${totalErr} error(es)`);
+}
+
+// Marcador para notificaciones; en Copa añade prórroga/penaltis y la ronda.
+function scoreLine(m, comp) {
+  const line = `${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}`;
+  if (!comp.cup) return line;
+  const pen = m.penalties ? ` (pen. ${m.penalties.home}-${m.penalties.away})` : m.extraTime && m.status === 'finished' ? ' (prórroga)' : '';
+  return `${line}${pen}${m.stageLabel ? ` · ${m.stageLabel}` : ''}`;
+}
+
+const sendScheduleChangeNotifications = (matches, comp) => sendMatchNotifications({
+  comp, group: 'scheduleChange', matches, heading: 'Cambios de horario',
+  title: '🗓️ Cambio de horario', urgency: 'normal',
+  body: m => {
     const when = formatMatchDate(m.utcDate);
-    const body = `${m.homeTeam} vs ${m.awayTeam}${when ? ` · ${when}` : ''}`;
-    const results = await Promise.all(recipients.map(async r => {
-      try {
-        await admin.messaging().send({
-          token: r.token,
-          webpush: {
-            headers: { Urgency: 'normal' },
-            data: { title: '🗓️ Cambio de horario — LaLiga', body, url: NOTIF_URL_PRIMERA },
-          },
-        });
-        return true;
-      } catch (e) { await handleSendError(r, e); return false; }
-    }));
-    totalOk  += results.filter(Boolean).length;
-    totalErr += results.filter(r => !r).length;
-  }
+    return `${m.homeTeam} vs ${m.awayTeam}${when ? ` · ${when}` : ''}`;
+  },
+});
 
-  console.log(`  Notificaciones enviadas: ${totalOk} OK, ${totalErr} error(es)`);
-}
+const sendMatchEndNotifications = (matches, comp) => sendMatchNotifications({
+  comp, group: 'matchEnd', matches, heading: 'Finales de partido',
+  title: '⚽ Final', urgency: 'high',
+  body: m => scoreLine(m, comp),
+});
 
-async function sendMatchEndNotifications(finishedMatches) {
-  if (finishedMatches.length === 0) return;
-
-  console.log(`\nFinales de partido: ${finishedMatches.length} partido(s)`);
-  finishedMatches.forEach(m =>
-    console.log(`  · ${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}`)
-  );
-
-  const { allTokens, favEntries } = await collectTokensByPref('matchEnd.primera', 'favoriteTeam');
-  let totalOk = 0, totalErr = 0;
-
-  for (const m of finishedMatches) {
-    const matchingFav = favEntries.filter(e => e.favoriteTeam === m.homeTeam || e.favoriteTeam === m.awayTeam);
-    const recipients = [...allTokens, ...matchingFav];
-    if (recipients.length === 0) continue;
-
-    const body = `${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}`;
-    const results = await Promise.all(recipients.map(async r => {
-      try {
-        await admin.messaging().send({
-          token: r.token,
-          webpush: {
-            headers: { Urgency: 'high' },
-            data: { title: '⚽ Final — LaLiga', body, url: NOTIF_URL_PRIMERA },
-          },
-        });
-        return true;
-      } catch (e) { await handleSendError(r, e); return false; }
-    }));
-    totalOk  += results.filter(Boolean).length;
-    totalErr += results.filter(r => !r).length;
-  }
-
-  console.log(`  Notificaciones enviadas: ${totalOk} OK, ${totalErr} error(es)`);
-}
-
-async function sendGoalNotifications(goalMatches) {
-  if (goalMatches.length === 0) return;
-
-  console.log(`\nGoles en vivo: ${goalMatches.length} partido(s) con cambio de marcador`);
-  goalMatches.forEach(m =>
-    console.log(`  · ${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}${m.currentMinute ? ` (min. ${m.currentMinute})` : ''}`)
-  );
-
-  const { allTokens, favEntries } = await collectTokensByPref('goals.primera', 'favoriteTeam');
-  let totalOk = 0, totalErr = 0;
-
-  for (const m of goalMatches) {
-    const matchingFav = favEntries.filter(e => e.favoriteTeam === m.homeTeam || e.favoriteTeam === m.awayTeam);
-    const recipients = [...allTokens, ...matchingFav];
-    if (recipients.length === 0) continue;
-
-    const min = m.currentMinute ? ` · min. ${m.currentMinute}` : '';
-    const body = `${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}${min}`;
-    const results = await Promise.all(recipients.map(async r => {
-      try {
-        await admin.messaging().send({
-          token: r.token,
-          webpush: {
-            headers: { Urgency: 'high' },
-            data: { title: '⚽ Gol — LaLiga', body, url: NOTIF_URL_PRIMERA },
-          },
-        });
-        return true;
-      } catch (e) { await handleSendError(r, e); return false; }
-    }));
-    totalOk  += results.filter(Boolean).length;
-    totalErr += results.filter(r => !r).length;
-  }
-
-  console.log(`  Notificaciones enviadas: ${totalOk} OK, ${totalErr} error(es)`);
-}
+const sendGoalNotifications = (matches, comp) => sendMatchNotifications({
+  comp, group: 'goals', matches, heading: 'Goles en vivo',
+  title: '⚽ Gol', urgency: 'high',
+  body: m => `${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}${m.currentMinute ? ` · min. ${m.currentMinute}` : ''}`,
+});
 
 async function collectBoolPrefTokens(prefKey) {
   const usersSnap = await db.collection('users').get();
@@ -611,17 +729,65 @@ async function checkAndSendNewGameNotification() {
   await metaRef.set({ notifiedMinigameIds: [...notifiedIds] }, { merge: true });
 }
 
+// Detecta la temporada en curso en la API y la registra en {matchesColl}/meta si es nueva
+// (así el cambio de edición no requiere tocar nada).
+async function ensureSeason(comp) {
+  const season = await resolveSeason(fetchJson, BASE_URL, comp.leagueId);
+  const metaRef = db.collection(comp.matchesColl).doc('meta');
+  const meta = (await metaRef.get()).data();
+  if (meta?.currentSeason !== season.key || !meta?.seasons?.includes(season.key)) {
+    await metaRef.set({
+      currentSeason: season.key,
+      seasonName:    season.name,
+      seasonId:      season.id,
+      seasonFrom:    season.from,
+      seasonTo:      season.to,
+      seasons:       admin.firestore.FieldValue.arrayUnion(season.key),
+      updatedAt:     admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    console.log(`Temporada ${season.key} (${season.name}) registrada en ${comp.matchesColl}/meta`);
+  }
+  return season;
+}
+
+async function syncCompetition(comp, { backfill }) {
+  console.log(`
+════ ${comp.label} ════`);
+  if (backfill) console.log(`Modo backfill: sincronizando todos los partidos finalizados (${comp.label})…`);
+  const season = comp.seasonal ? await ensureSeason(comp) : null;
+  const events = await fetchAllEvents(comp, season);
+  const { changedMatches, finishedMatches, goalMatches } = await syncEvents(events, comp, season);
+  if (comp.scorers) await syncScorers(comp);
+  if (comp.standings) await syncStandings(events, comp, season, { force: finishedMatches.length > 0 || goalMatches.length > 0 });
+  await syncMatchDetails(events, comp, { backfill });
+  await sendScheduleChangeNotifications(changedMatches, comp);
+  await sendMatchEndNotifications(finishedMatches, comp);
+  await sendGoalNotifications(goalMatches, comp);
+  if (comp.extras) {
+    await checkAndSendPredReminderNotification(events);
+    await checkAndSendNewGameNotification();
+  }
+}
+
 async function main() {
   const backfill = process.argv.includes('--backfill');
-  if (backfill) console.log('Modo backfill: sincronizando todos los partidos finalizados (LaLiga)…');
-  const events = await fetchAllEvents();
-  const { changedMatches, finishedMatches, goalMatches } = await syncEvents(events);
-  await syncScorers();
-  await syncMatchDetails(events, { backfill });
-  await sendScheduleChangeNotifications(changedMatches);
-  await sendMatchEndNotifications(finishedMatches);
-  await sendGoalNotifications(goalMatches);
-  await checkAndSendPredReminderNotification(events);
-  await checkAndSendNewGameNotification();
+  const arg = process.argv.find(a => a.startsWith('--comp='))?.split('=')[1];
+  if (arg && !COMPS[arg]) {
+    console.error(`Competición desconocida: ${arg} (disponibles: ${Object.keys(COMPS).join(', ')})`);
+    process.exit(1);
+  }
+  const keys = arg ? [arg] : Object.keys(COMPS);
+
+  // Una competición que falla no impide sincronizar las demás; el proceso termina con error al final
+  let failed = 0;
+  for (const key of keys) {
+    try {
+      await syncCompetition(COMPS[key], { backfill });
+    } catch (err) {
+      failed++;
+      console.error(`✖ Error sincronizando ${COMPS[key].label}:`, err);
+    }
+  }
+  if (failed) process.exit(1);
 }
 main().catch(err => { console.error(err); process.exit(1); });

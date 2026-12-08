@@ -6,9 +6,9 @@ import {
 } from '../../lib/notifications';
 
 const DEFAULT_PREFS = {
-  goals:          { primera: 'disabled', segunda: 'disabled' },
-  matchEnd:       { primera: 'disabled', segunda: 'disabled', rffm: 'disabled' },
-  scheduleChange: { primera: 'disabled', segunda: 'disabled', rffm: 'disabled' },
+  goals:          { primera: 'disabled', segunda: 'disabled', copa: 'disabled', champions: 'disabled' },
+  matchEnd:       { primera: 'disabled', segunda: 'disabled', copa: 'disabled', champions: 'disabled', rffm: 'disabled' },
+  scheduleChange: { primera: 'disabled', segunda: 'disabled', copa: 'disabled', champions: 'disabled', rffm: 'disabled' },
   predReminder: false,
   newGame:      false,
   municipal:    false,
@@ -181,6 +181,9 @@ export default function NotificationsTab() {
             <div className="notif-section-title">🔴 Goles en vivo</div>
             <LeagueRow label="LaLiga"     value={prefs.goals?.primera ?? 'disabled'} onChange={v => setPref('goals.primera', v)} />
             <LeagueRow label="2ª División" value={prefs.goals?.segunda ?? 'disabled'} onChange={v => setPref('goals.segunda', v)} />
+            <LeagueRow label="Copa del Rey" value={prefs.goals?.copa ?? 'disabled'} onChange={v => setPref('goals.copa', v)} />
+            <LeagueRow label="Champions League" value={prefs.goals?.champions ?? 'disabled'} onChange={v => setPref('goals.champions', v)} />
+            <div className="notif-hint">En la Copa y la Champions, «Solo favorito» incluye tus equipos favoritos de LaLiga y de 2ª División.</div>
           </div>
 
           {/* Fin de partido */}
@@ -188,6 +191,8 @@ export default function NotificationsTab() {
             <div className="notif-section-title">✅ Fin de partido</div>
             <LeagueRow label="LaLiga"     value={prefs.matchEnd?.primera ?? 'disabled'} onChange={v => setPref('matchEnd.primera', v)} />
             <LeagueRow label="2ª División" value={prefs.matchEnd?.segunda ?? 'disabled'} onChange={v => setPref('matchEnd.segunda', v)} />
+            <LeagueRow label="Copa del Rey" value={prefs.matchEnd?.copa ?? 'disabled'} onChange={v => setPref('matchEnd.copa', v)} />
+            <LeagueRow label="Champions League" value={prefs.matchEnd?.champions ?? 'disabled'} onChange={v => setPref('matchEnd.champions', v)} />
             <LeagueRow label="RFFM"       value={prefs.matchEnd?.rffm    ?? 'disabled'} onChange={v => setPref('matchEnd.rffm', v)} />
           </div>
 
@@ -196,6 +201,8 @@ export default function NotificationsTab() {
             <div className="notif-section-title">🗓️ Cambios de horario</div>
             <LeagueRow label="LaLiga"     value={prefs.scheduleChange?.primera ?? 'disabled'} onChange={v => setPref('scheduleChange.primera', v)} />
             <LeagueRow label="2ª División" value={prefs.scheduleChange?.segunda ?? 'disabled'} onChange={v => setPref('scheduleChange.segunda', v)} />
+            <LeagueRow label="Copa del Rey" value={prefs.scheduleChange?.copa ?? 'disabled'} onChange={v => setPref('scheduleChange.copa', v)} />
+            <LeagueRow label="Champions League" value={prefs.scheduleChange?.champions ?? 'disabled'} onChange={v => setPref('scheduleChange.champions', v)} />
             <LeagueRow label="RFFM"       value={prefs.scheduleChange?.rffm    ?? 'disabled'} onChange={v => setPref('scheduleChange.rffm', v)} />
           </div>
 

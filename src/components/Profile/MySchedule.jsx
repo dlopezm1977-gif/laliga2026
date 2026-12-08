@@ -1,10 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useMatchesRffm } from '../../hooks/useMatchesRffm';
 import { useMatchesMunicipal } from '../../hooks/useMatchesMunicipal';
+import { useMatchesCup } from '../../hooks/useMatchesCup';
+import { useMatchDetailCup } from '../../hooks/useMatchDetailCup';
+import { CUP_IDS } from '../../lib/cups';
 import { useMatchDetailLaliga } from '../../hooks/useMatchDetailLaliga';
 import { useMatchDetailSegunda } from '../../hooks/useMatchDetailSegunda';
 import { useMatchDetailRffm } from '../../hooks/useMatchDetailRffm';
-import { crestUrl, crestUrlSegunda, crestUrlRffm, crestUrlMunicipal, crestUrlMunicipalFallback } from '../../lib/crests';
+import { crestUrl, crestUrlSegunda, crestUrlTeam, crestUrlRffm, crestUrlMunicipal, crestUrlMunicipalFallback } from '../../lib/crests';
+import { qualifiedSide, buildLegIndex } from '../../lib/cupQualified';
+import ExtraPill, { hasExtraPill } from '../Cup/ExtraPill';
 import { shortName as rffmShortName } from '../../lib/rffmTeams';
 import { canonicalize } from '../../lib/segundaTeams';
 import MatchDetailModalLaliga from '../Calendar/MatchDetailModalLaliga';
@@ -19,6 +24,8 @@ const LIVE_STATUSES = new Set(['live', 'in_progress', 'halftime', '1st_half', '2
 const COMP_BADGE = {
   primera:   { label: 'LaLiga',  color: '#ee3524' },
   segunda:   { label: '2ª Div.', color: '#00c4b4' },
+  copa:      { label: 'Copa',    color: '#e0334c' },
+  champions: { label: 'UCL',     color: '#4f8cff' },
   juvenil:   { label: 'Juv.',    color: '#f59e0b' },
   municipal: { label: 'JDM',     color: '#0055A0' },
 };
@@ -118,7 +125,9 @@ function ByeRow() {
   );
 }
 
-function MatchRow({ m, comp, onClick }) {
+const isCup = comp => comp === 'copa' || comp === 'champions';
+
+function MatchRow({ m, comp, onClick, qualified }) {
   const badge = COMP_BADGE[comp];
   const status = getStatus(m, comp);
   const isFinished = status === 'finished';
@@ -132,6 +141,11 @@ function MatchRow({ m, comp, onClick }) {
   } else if (comp === 'segunda') {
     homeName = canonicalize(m.homeTeam); awayName = canonicalize(m.awayTeam);
     homeCrest = crestUrlSegunda(homeName); awayCrest = crestUrlSegunda(awayName);
+  } else if (isCup(comp)) {
+    homeName = m.homeTeam; awayName = m.awayTeam;
+    homeCrest = crestUrlTeam(m.homeTeamId); awayCrest = crestUrlTeam(m.awayTeamId);
+    homeCrestErr = e => { e.currentTarget.style.visibility = 'hidden'; };
+    awayCrestErr = e => { e.currentTarget.style.visibility = 'hidden'; };
   } else if (comp === 'municipal') {
     homeName = m.homeTeam; awayName = m.awayTeam;
     homeCrest = crestUrlMunicipal(m.homeTeam); awayCrest = crestUrlMunicipal(m.awayTeam);
@@ -143,7 +157,7 @@ function MatchRow({ m, comp, onClick }) {
   }
 
   return (
-    <div className={`sched-row${onClick ? ' sched-row--clickable' : ''}`} onClick={onClick}>
+    <div className={`sched-row${onClick ? ' sched-row--clickable' : ''}${isCup(comp) && hasExtraPill(m) ? ' sched-row--pill' : ''}`} onClick={onClick}>
       <div className="sched-row-meta">
         <span className="sched-comp-badge" style={{ '--badge-color': badge.color }}>{badge.label}</span>
         {time && <span className="sched-time">{time}</span>}
@@ -151,17 +165,25 @@ function MatchRow({ m, comp, onClick }) {
       </div>
       <div className="sched-teams">
         <div className="sched-team sched-team--home">
-          <span className="sched-name">{homeName}</span>
-          <img className="sched-crest" src={homeCrest} alt={homeName} onError={homeCrestErr} />
+          <span className={`sched-name${qualified === 'home' ? ' team-name--qualified' : qualified === 'away' ? ' team-name--out' : ''}`}>{homeName}</span>
+          {homeCrest ? <img className="sched-crest" src={homeCrest} alt={homeName} onError={homeCrestErr} /> : <span className="sched-crest" />}
         </div>
         <div className="sched-score-col">
           {(isFinished || isLive)
             ? <span className="sched-score">{m.homeScore ?? '–'} – {m.awayScore ?? '–'}</span>
             : <span className="sched-vs">vs</span>}
+          {isCup(comp) && (
+            <ExtraPill
+              extraTime={m.extraTime}
+              penalties={m.penalties}
+              status={m.status}
+              score90={m.homeScore90 != null ? `${m.homeScore90}-${m.awayScore90}` : null}
+            />
+          )}
         </div>
         <div className="sched-team sched-team--away">
-          <img className="sched-crest" src={awayCrest} alt={awayName} onError={awayCrestErr} />
-          <span className="sched-name">{awayName}</span>
+          {awayCrest ? <img className="sched-crest" src={awayCrest} alt={awayName} onError={awayCrestErr} /> : <span className="sched-crest" />}
+          <span className={`sched-name${qualified === 'away' ? ' team-name--qualified' : qualified === 'home' ? ' team-name--out' : ''}`}>{awayName}</span>
         </div>
       </div>
     </div>
@@ -234,9 +256,22 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
 
   const { roundData: roundDataRffm, loading: loadingRffm } = useMatchesRffm();
   const { roundData: roundDataMunicipal, loading: loadingMunicipal } = useMatchesMunicipal();
+  const { stages: stagesCopa }      = useMatchesCup('copa');
+  const { stages: stagesChampions } = useMatchesCup('champions');
   const laliga  = useMatchDetailLaliga();
   const segunda = useMatchDetailSegunda();
   const rffm    = useMatchDetailRffm();
+  const copa      = useMatchDetailCup('copa');
+  const champions = useMatchDetailCup('champions');
+
+  // Copas: partidos de todas las rondas y el índice para saber quién pasa (eliminatorias de ida y vuelta)
+  const legIndexCopa      = useMemo(() => buildLegIndex(stagesCopa),      [stagesCopa]);
+  const legIndexChampions = useMemo(() => buildLegIndex(stagesChampions), [stagesChampions]);
+  const cupData = { copa: { stages: stagesCopa, legIndex: legIndexCopa, detail: copa }, champions: { stages: stagesChampions, legIndex: legIndexChampions, detail: champions } };
+  // Favorito en las copas = el de Primera (nombre corto) o el de Segunda (nombre de la API)
+  const isCopaFav = m =>
+    (favoriteTeam && (m.homeTeam === favoriteTeam || m.awayTeam === favoriteTeam)) ||
+    (favoriteTeamSegunda && (m.homeTeamFull === favoriteTeamSegunda || m.awayTeamFull === favoriteTeamSegunda));
 
   const { start, end } = useMemo(() => getWeekRange(weekOffset), [weekOffset]);
 
@@ -265,6 +300,17 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
       });
     }
 
+    if (favoriteTeam || favoriteTeamSegunda) {
+      for (const cup of CUP_IDS) {
+        cupData[cup].stages.flatMap(s => s.matches).forEach(m => {
+          if (!isCopaFav(m)) return;
+          const dateStr = getMatchDateStr(m, cup);
+          if (!dateStr || dateStr < startStr || dateStr > endStr) return;
+          all.push({ m, comp: cup, dateStr, ts: getMatchTimestamp(m, cup) ?? 0 });
+        });
+      }
+    }
+
     Object.values(roundDataRffm).flat().forEach(m => {
       if (m.homeTeam !== CANAL && m.awayTeam !== CANAL) return;
       const dateStr = getMatchDateStr(m, 'juvenil');
@@ -288,7 +334,7 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
       else groups.push({ dateStr: item.dateStr, items: [item] });
     }
     return groups;
-  }, [start, end, matchdayData, roundDataSegunda, roundDataRffm, roundDataMunicipal, favoriteTeam, favoriteTeamSegunda]);
+  }, [start, end, matchdayData, roundDataSegunda, stagesCopa, stagesChampions, roundDataRffm, roundDataMunicipal, favoriteTeam, favoriteTeamSegunda]);
 
   const matchDates = useMemo(() => {
     const map = {};
@@ -308,6 +354,13 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
         if (home !== favoriteTeamSegunda && away !== favoriteTeamSegunda) return;
         add(getMatchDateStr(m, 'segunda'), 'segunda');
       });
+    if (favoriteTeam || favoriteTeamSegunda)
+      for (const cup of CUP_IDS) {
+        cupData[cup].stages.flatMap(s => s.matches).forEach(m => {
+          if (!isCopaFav(m)) return;
+          add(getMatchDateStr(m, cup), cup);
+        });
+      }
     Object.values(roundDataRffm).flat().forEach(m => {
       if (m.homeTeam !== CANAL && m.awayTeam !== CANAL) return;
       add(getMatchDateStr(m, 'juvenil'), 'juvenil');
@@ -317,12 +370,13 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
       add(getMatchDateStr(m, 'municipal'), 'municipal');
     });
     return map;
-  }, [matchdayData, roundDataSegunda, roundDataRffm, roundDataMunicipal, favoriteTeam, favoriteTeamSegunda]);
+  }, [matchdayData, roundDataSegunda, stagesCopa, stagesChampions, roundDataRffm, roundDataMunicipal, favoriteTeam, favoriteTeamSegunda]);
 
   function handleMatchClick(m, comp) {
     setSelectedMatch({ match: m, comp });
     if (comp === 'primera') laliga.open(m.matchId);
     else if (comp === 'segunda') segunda.open(m.matchId);
+    else if (isCup(comp)) cupData[comp].detail.open(m.matchId);
     else if (comp === 'juvenil') rffm.open(m.matchId);
     // municipal: no external hook, modal shows directly from selectedMatch
   }
@@ -336,6 +390,8 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
     setSelectedMatch(null);
     laliga.close();
     segunda.close();
+    copa.close();
+    champions.close();
     rffm.close();
   }
 
@@ -387,6 +443,7 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
                     key={`${comp}-${m.matchId ?? i}`}
                     m={m}
                     comp={comp}
+                    qualified={isCup(comp) ? qualifiedSide(m, cupData[comp].legIndex) : null}
                     onClick={() => handleMatchClick(m, comp)}
                   />
             ))}
@@ -417,6 +474,22 @@ export default function MySchedule({ matchdayData, roundDataSegunda, favoriteTea
           onClose={handleClose}
         />
       )}
+      {isCup(selectedMatch?.comp) && (() => {
+        const d = cupData[selectedMatch.comp];
+        return (
+          <MatchDetailModal
+            detail={d.detail.detail}
+            stats={d.detail.stats}
+            lineups={d.detail.lineups}
+            incidents={d.detail.incidents}
+            loading={d.detail.loading}
+            error={d.detail.error}
+            onClose={handleClose}
+            qualified={qualifiedSide(selectedMatch.match, d.legIndex)}
+            crestFor={(name, teamId) => crestUrlTeam(teamId)}
+          />
+        );
+      })()}
       {selectedMatch?.comp === 'juvenil' && (
         <MatchDetailModalRffm
           match={selectedMatch.match}

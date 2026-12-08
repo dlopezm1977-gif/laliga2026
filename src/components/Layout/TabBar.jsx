@@ -13,6 +13,15 @@ const SEGUNDA_TABS = [
   { id: 'clasificacion', label: 'Clasificación', icon: '📋', requiresAuth: false },
 ];
 
+const COPA_TABS = [
+  { id: 'resultados', label: 'Resultados', icon: '📅', requiresAuth: false },
+];
+
+const CHAMPIONS_TABS = [
+  { id: 'resultados',    label: 'Resultados',    icon: '📅', requiresAuth: false },
+  { id: 'clasificacion', label: 'Clasificación', icon: '📋', requiresAuth: false },
+];
+
 const JUVENIL_TABS = [
   { id: 'resultados',    label: 'Resultados',    icon: '📅', requiresAuth: false },
   { id: 'clasificacion', label: 'Clasificación', icon: '📋', requiresAuth: false },
@@ -30,10 +39,10 @@ const ADMIN_TABS = [
 
 export default function TabBar({ activeTab, onTabChange, league }) {
   const { isGuest } = useAuth();
-  const tabs = league === 'segunda' ? SEGUNDA_TABS : league === 'juvenil' ? JUVENIL_TABS : league === 'municipal' ? MUNICIPAL_TABS : league === 'admin' ? ADMIN_TABS : PRIMERA_TABS;
+  const tabs = league === 'segunda' ? SEGUNDA_TABS : league === 'copa' ? COPA_TABS : league === 'champions' ? CHAMPIONS_TABS : league === 'juvenil' ? JUVENIL_TABS : league === 'municipal' ? MUNICIPAL_TABS : league === 'admin' ? ADMIN_TABS : PRIMERA_TABS;
 
   return (
-    <nav className={`tab-bar${league === 'segunda' ? ' tab-bar--segunda' : league === 'juvenil' ? ' tab-bar--juvenil' : league === 'municipal' ? ' tab-bar--municipal' : ''}`}>
+    <nav className={`tab-bar${league === 'segunda' ? ' tab-bar--segunda' : league === 'copa' ? ' tab-bar--copa' : league === 'champions' ? ' tab-bar--champions' : league === 'juvenil' ? ' tab-bar--juvenil' : league === 'municipal' ? ' tab-bar--municipal' : ''}`}>
       {tabs.map(tab => {
         const locked = tab.requiresAuth && isGuest;
         return (
