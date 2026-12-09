@@ -81,6 +81,7 @@ const COMPS = {
     groupKey: e => (e.stage === 'league-phase' ? (e.round_number ? `league-phase-${e.round_number}` : null) : e.stage),
     scorers: false, extras: false, lightDetail: true,
     cup: true, dedupe: true, seasonal: true,
+    socialVideos: true,   // los highlights del detalle general son incorrectos: el bueno viene en /social/
     favorite: cupFavorite,
   },
 };
@@ -412,6 +413,31 @@ async function syncStandings(events, comp, season, { force = false } = {}) {
   console.log(`Clasificación actualizada: ${standings.length} equipos (${comp.standings}/${season.key})`);
 }
 
+// Champions: el /events/{id}/ trae unos highlights erróneos. En /events/{id}/social/ aparecen
+// entradas type "video" (YouTube): la correcta es la que tiene una URL distinta a la del detalle general.
+// Devuelve el detalle con `highlights` corregidos y `socialChecked: true`.
+// Si no hay vídeo distinto, se conserva el del detalle general (si existe) y se reintenta en la siguiente sync.
+async function applySocialHighlights(detail, eventId) {
+  if (!detail) return detail;
+  const social = await fetchJson(`${BASE_URL}/events/${eventId}/social/?limit=200`).catch(() => null);
+  if (!social) return detail;   // fallo de red: sin socialChecked, se reintenta
+  const wrong = new Set((detail.highlights ?? []).map(h => h.url));
+  const seen = new Set();
+  const good = (social.results ?? [])
+    .filter(r => r.type === 'video' && r.url && !wrong.has(r.url) && !seen.has(r.url) && seen.add(r.url))
+    .map(r => ({
+      kind: 'full',
+      title: r.title || r.text || '',
+      url: r.url,
+      thumbnail: r.thumbnail || '',
+      published_at: r.published_at,
+    }));
+  if (good.length) return { ...detail, highlights: good, socialChecked: true };
+  // Excepción: si el único vídeo disponible es el del detalle general, nos quedamos con él aunque pueda no ser el bueno.
+  // Sin socialChecked, así se sigue intentando encontrar el correcto en próximas syncs.
+  return { ...detail, highlights: detail.highlights ?? [], socialChecked: false };
+}
+
 async function syncMatchDetails(events, comp, { backfill = false } = {}) {
   const now = new Date();
   const fmt = d => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(d);
@@ -447,8 +473,11 @@ async function syncMatchDetails(events, comp, { backfill = false } = {}) {
       const matchStarted  = LIVE_STATUSES.has(e.status) || matchFinished;
       const cachedAge     = cached?.syncedAt?.toDate ? Date.now() - cached.syncedAt.toDate().getTime() : Infinity;
       // lightDetail (Copa): muchos partidos el mismo día, así que un finalizado con caché reciente no se vuelve a pedir
-      const hasHighlights = (Array.isArray(cached?.detail?.highlights) && cached.detail.highlights.length > 0)
-        || (comp.lightDetail && matchFinished && cached?.detail != null && cachedAge < SCORERS_TTL_MS);
+      // socialVideos: un detalle cacheado sin socialChecked tiene los highlights erróneos y hay que rehacerlo
+      const hasHighlights = comp.socialVideos
+        ? cached?.detail?.socialChecked === true
+        : (Array.isArray(cached?.detail?.highlights) && cached.detail.highlights.length > 0)
+          || (comp.lightDetail && matchFinished && cached?.detail != null && cachedAge < SCORERS_TTL_MS);
       const hasLineups    = matchFinished && cached?.lineups != null;
       const finishedFresh = matchFinished && cachedAge < SCORERS_TTL_MS;
 
@@ -465,7 +494,9 @@ async function syncMatchDetails(events, comp, { backfill = false } = {}) {
       const [detail, stats, lineups, incidents] = await Promise.all([
         hasHighlights
           ? Promise.resolve(cached.detail)
-          : fetchJson(`${BASE_URL}/events/${e.id}/`).catch(() => null),
+          : fetchJson(`${BASE_URL}/events/${e.id}/`)
+              .then(d => (comp.socialVideos && matchFinished ? applySocialHighlights(d, e.id) : d))
+              .catch(() => null),
         (matchStarted && !finishedFresh)
           ? fetchJson(`${BASE_URL}/events/${e.id}/stats`).catch(() => null)
           : Promise.resolve(cached?.stats ?? null),

@@ -35,10 +35,10 @@ function WeatherIcon({ code }) {
   return '🌦️';
 }
 
-function H2HTeam({ name, align, dim, crestFor }) {
+function H2HTeam({ name, teamId, align, dim, crestFor }) {
   const canonical = canonicalize(name);
-  // Sin crestFor (Segunda): escudo por nombre. Con crestFor (Copa): por id, que el H2H no trae → sin escudo
-  const src = crestFor ? crestFor(name) : crestUrlSegunda(canonical);
+  // Sin crestFor (Segunda): escudo por nombre. Con crestFor (Copa/Champions): por id (cada fila del H2H trae home_team_id/away_team_id)
+  const src = crestFor ? crestFor(name, teamId) : crestUrlSegunda(canonical);
   return (
     <span className={`h2h-team h2h-team--${align}${dim ? ' h2h-team--dim' : ''}`}>
       {src && <img className="team-crest team-crest--sm" src={src} alt="" />}
@@ -53,9 +53,9 @@ function H2HRow({ m, crestFor }) {
   return (
     <tr>
       <td className="h2h-date">{formatDateShort(m.date)}</td>
-      <td className="h2h-home"><H2HTeam name={m.home} align="home" dim={!draw && hs < as} crestFor={crestFor} /></td>
+      <td className="h2h-home"><H2HTeam name={m.home} teamId={m.home_team_id} align="home" dim={!draw && hs < as} crestFor={crestFor} /></td>
       <td className={`h2h-score${draw ? ' h2h-score--draw' : ''}`}>{m.score}</td>
-      <td className="h2h-away"><H2HTeam name={m.away} align="away" dim={!draw && as < hs} crestFor={crestFor} /></td>
+      <td className="h2h-away"><H2HTeam name={m.away} teamId={m.away_team_id} align="away" dim={!draw && as < hs} crestFor={crestFor} /></td>
     </tr>
   );
 }
