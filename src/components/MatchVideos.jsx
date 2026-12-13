@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { thumbnailFromUrl } from '../lib/adminData';
 import { getMatchVideos, saveMatchVideos, VIDEO_TYPES } from '../lib/matchVideos';
 
 const EMPTY = { tipo: 'gol', label: '', url: '' };
@@ -46,7 +47,12 @@ export default function MatchVideos({ videoKey, canEdit }) {
         return list.length > 0 && (
           <div key={t.id}>
             <h4 className="md-section-title">{t.title}</h4>
-            {list.map((v, i) => (
+            {list.map((v, i) => t.id === 'resumen' ? (
+              <a key={i} href={v.url} target="_blank" rel="noopener noreferrer" className="md-highlight-link">
+                {thumbnailFromUrl(v.url) && <img className="md-thumbnail" src={thumbnailFromUrl(v.url)} alt="Resumen del partido" />}
+                <span className="md-highlight-label">▶ {v.label || 'Ver resumen del partido'}</span>
+              </a>
+            ) : (
               <a key={i} href={v.url} target="_blank" rel="noopener noreferrer" className="md-video-link">
                 ▶ {v.label || (t.id === 'gol' ? 'Ver gol' : 'Ver ocasión')}
               </a>

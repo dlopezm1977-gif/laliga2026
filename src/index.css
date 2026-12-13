@@ -893,7 +893,10 @@ input  { font-family: inherit; }
   border-radius: 12px;
   width: 100%; max-width: 420px;
   max-height: 90vh;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
 }
@@ -917,6 +920,8 @@ input  { font-family: inherit; }
   padding: 1.25rem 1.25rem 0;
   flex-shrink: 0;
 }
+.modal-box > :not(.modal-body) { flex-shrink: 0; }
+.modal-box > .modal-header { position: sticky; top: 0; background: var(--surface); z-index: 1; padding-bottom: .4rem; }
 .modal-header h3 { margin: 0; font-size: .9rem; font-family: var(--mono); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
 .profile-tabs { display: flex; gap: .7rem; }
 .profile-tab {
@@ -2950,3 +2955,7 @@ img.cup-logo--light { display: none; }
 .legend-dot.zone-ucl-direct  { background: var(--ucl-accent); }
 .legend-dot.zone-ucl-playoff { background: #f59e0b; }
 .legend-dot--out { background: var(--border); }
+
+.month-result { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .4rem .9rem .6rem; border-top: 1px solid var(--border); font-size: .8rem; }
+.month-result-label { color: var(--muted); font-family: var(--mono); font-size: .7rem; }
+.month-result-name { font-weight: 700; flex: 1; min-width: 0; }

@@ -8,6 +8,7 @@ const COLLECTION = 'match_videos';
 export const VIDEO_TYPES = [
   { id: 'gol',     label: '⚽ Gol',     title: '⚽ Goles' },
   { id: 'ocasion', label: '🎯 Ocasión', title: '🎯 Ocasiones' },
+  { id: 'resumen', label: '🎬 Resumen partido', title: '🎬 Resumen del partido' },
 ];
 
 // Juvenil: el acta (codacta) identifica el partido

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useMatches } from '../../hooks/useMatches';
 import { crestUrl } from '../../lib/crests';
-import { getMonthlyPrediction, saveMonthlyPrediction } from '../../lib/firestore';
+import { getMonthlyPrediction, saveMonthlyPrediction, getAllMonthlyResults } from '../../lib/firestore';
 import { SEASON_MONTHS, MONTHLY_CATEGORIES } from '../../lib/months';
 import LoadingSpinner from '../LoadingSpinner';
 
@@ -90,6 +90,7 @@ export default function MonthlyPredictTab() {
   const [saved, setSaved]             = useState(false);
   const [savedOnce, setSavedOnce]     = useState(false);
   const [hasChanges, setHasChanges]   = useState(false);
+  const [results, setResults]           = useState({});
 
   const activeMonth = SEASON_MONTHS[activeIdx];
 
@@ -127,6 +128,12 @@ export default function MonthlyPredictTab() {
       })
       .finally(() => setLoading(false));
   }, [user, activeMonth.key]);
+
+  useEffect(() => {
+    getAllMonthlyResults().then(setResults).catch(() => {});
+  }, []);
+
+  const monthResult = results[activeMonth.key] ?? null;
 
   function handleSelect(field, team) {
     setData(prev => ({ ...prev, [field]: prev[field] === team ? null : team }));
@@ -200,6 +207,25 @@ export default function MonthlyPredictTab() {
                     </button>
                   )}
                 </div>
+                {isClosed && (() => {
+                  const raw  = monthResult?.[cat.key];
+                  const team = raw?.team ?? raw ?? null;
+                  const name = raw?.name ?? null;
+                  if (!team) {
+                    return <div className="month-result"><span className="month-result-label">Resultado pendiente</span></div>;
+                  }
+                  const hit = !!value && value === team;
+                  return (
+                    <div className="month-result">
+                      <span className="month-result-label">Resultado:</span>
+                      <img className="team-crest team-crest--sm" src={crestUrl(team)} alt={team} />
+                      <span className="month-result-name">{name ? `${name} (${team})` : team}</span>
+                      <span className={`result-badge ${hit ? 'exact' : 'miss'}`}>
+                        {hit ? '+10 pts' : '0 pts'}
+                      </span>
+                    </div>
+                  );
+                })()}
                 {isEditing && (
                   <TeamPicker
                     teams={teams}
